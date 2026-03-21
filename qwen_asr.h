@@ -302,6 +302,15 @@ char *qwen_transcribe_stream(qwen_ctx_t *ctx, const float *samples, int n_sample
  * Tokens are emitted via the token callback as they become "fixed". */
 char *qwen_transcribe_stream_live(qwen_ctx_t *ctx, qwen_live_audio_t *live);
 
+/* Persistent live streaming: runs back-to-back sessions on a single
+ * LiveAudio buffer. After each EOF, resets state and blocks until new
+ * audio arrives. Never returns. Token callback receives NULL piece
+ * between sessions as a boundary marker. */
+void qwen_transcribe_stream_live_persistent(qwen_ctx_t *ctx, qwen_live_audio_t *live);
+
+/* Set the streaming chunk interval in seconds (default 0.5). */
+void qwen_set_stream_chunk_sec(qwen_ctx_t *ctx, float sec);
+
 /* ========================================================================
  * Internal Functions
  * ======================================================================== */

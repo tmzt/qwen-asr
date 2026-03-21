@@ -235,7 +235,7 @@ qwen_ctx_t *qwen_load(const char *model_dir) {
     ctx->search_sec = 3.0f;
 
     /* Default streaming parameters */
-    ctx->stream_chunk_sec = 2.0f;
+    ctx->stream_chunk_sec = 0.5f;
     ctx->stream_rollback = 5;
     ctx->stream_unfixed_chunks = 2;
     ctx->stream_max_new_tokens = 32;
@@ -2157,6 +2157,49 @@ char *qwen_transcribe_stream(qwen_ctx_t *ctx, const float *samples, int n_sample
 
 char *qwen_transcribe_stream_live(qwen_ctx_t *ctx, qwen_live_audio_t *live) {
     return stream_impl(ctx, NULL, 0, live);
+}
+
+void qwen_set_stream_chunk_sec(qwen_ctx_t *ctx, float sec) {
+    ctx->stream_chunk_sec = sec;
+}
+
+void qwen_transcribe_stream_live_persistent(qwen_ctx_t *ctx, qwen_live_audio_t *live) {
+    /* Persistent streaming loop: processes sessions back-to-back.
+     * After each EOF, resets state and blocks on the condvar until
+     * new audio arrives. Never returns (runs until process exits). */
+    for (;;) {
+        /* Block until producer pushes samples (new session). */
+        pthread_mutex_lock(&live->mutex);
+        while (live->n_samples == 0 && !live->eof) {
+            pthread_cond_wait(&live->cond, &live->mutex);
+        }
+        /* If reset was signalled with eof but no samples, skip. */
+        if (live->eof && live->n_samples == 0) {
+            live->eof = 0;
+            pthread_mutex_unlock(&live->mutex);
+            continue;
+        }
+        pthread_mutex_unlock(&live->mutex);
+
+        /* Run a full streaming session. Returns when EOF is signalled. */
+        char *result = stream_impl(ctx, NULL, 0, live);
+        if (result) free(result);
+
+        /* Reset decoder KV cache for next session. */
+        ctx->kv_cache_len = 0;
+
+        /* Reset LiveAudio for next session. */
+        pthread_mutex_lock(&live->mutex);
+        live->n_samples = 0;
+        live->sample_offset = 0;
+        live->eof = 0;
+        pthread_mutex_unlock(&live->mutex);
+
+        /* Signal session boundary to token callback (NULL piece). */
+        if (ctx->token_cb) {
+            ctx->token_cb(NULL, ctx->token_cb_userdata);
+        }
+    }
 }
 
 char *qwen_transcribe(qwen_ctx_t *ctx, const char *wav_path) {
